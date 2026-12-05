@@ -33,10 +33,25 @@ picoruby_cyw43_ap_default_auth(void)
 bool
 picoruby_cyw43_ap_enable(const char *ssid, const char *password, uint32_t auth)
 {
+  picoruby_cyw43_ap_config_t config;
+
+  picoruby_cyw43_ap_config_default(&config);
+  return picoruby_cyw43_ap_enable_with_config(ssid, password, auth, &config);
+}
+
+bool
+picoruby_cyw43_ap_enable_with_config(
+  const char *ssid,
+  const char *password,
+  uint32_t auth,
+  const picoruby_cyw43_ap_config_t *config
+)
+{
   size_t ssid_len = ssid ? strlen(ssid) : 0;
   size_t password_len = password ? strlen(password) : 0;
 
-  if (!picoruby_cyw43_ap_driver_initialized() || picoruby_cyw43_ap_active()) {
+  if (!picoruby_cyw43_ap_driver_initialized() || picoruby_cyw43_ap_active() ||
+      !picoruby_cyw43_ap_config_valid(config)) {
     return false;
   }
   if (ssid_len == 0 || PICORUBY_CYW43_AP_MAX_SSID_LEN < ssid_len ||
@@ -46,7 +61,19 @@ picoruby_cyw43_ap_enable(const char *ssid, const char *password, uint32_t auth)
   }
 
   cyw43_arch_enable_ap_mode(ssid, password, auth);
-  if (!picoruby_cyw43_ap_active() || !picoruby_cyw43_ap_dhcp_server_start()) {
+  if (picoruby_cyw43_ap_active()) {
+    ip4_addr_t address;
+    ip4_addr_t netmask;
+    ip4_addr_t gateway;
+
+    address.addr = lwip_htonl(config->ipv4_address);
+    netmask.addr = lwip_htonl(config->netmask);
+    gateway.addr = config->router_enabled ? lwip_htonl(config->router) : 0;
+    cyw43_arch_lwip_begin();
+    netif_set_addr(&cyw43_state.netif[CYW43_ITF_AP], &address, &netmask, &gateway);
+    cyw43_arch_lwip_end();
+  }
+  if (!picoruby_cyw43_ap_active() || !picoruby_cyw43_ap_dhcp_server_start(config)) {
     picoruby_cyw43_ap_dhcp_server_stop();
     if (picoruby_cyw43_ap_active()) {
       cyw43_arch_disable_ap_mode();

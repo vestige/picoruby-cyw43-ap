@@ -37,10 +37,7 @@
 
 #define AP_DHCP_SERVER_PORT 67
 #define AP_DHCP_CLIENT_PORT 68
-#define AP_DHCP_MAX_LEASES 4
-#define AP_DHCP_FIRST_HOST 2
 #define AP_DHCP_OFFER_HOLD_SEC 60
-#define AP_DHCP_LEASE_TIME_SEC (24 * 60 * 60)
 
 enum ap_dhcp_message_type {
   AP_DHCP_DISCOVER = 1,
@@ -54,6 +51,7 @@ enum ap_dhcp_option {
   AP_DHCP_OPT_PAD = 0,
   AP_DHCP_OPT_SUBNET_MASK = 1,
   AP_DHCP_OPT_ROUTER = 3,
+  AP_DHCP_OPT_DNS_SERVER = 6,
   AP_DHCP_OPT_IP_ADDRESS = 50,
   AP_DHCP_OPT_LEASE_TIME = 51,
   AP_DHCP_OPT_MESSAGE_TYPE = 53,
@@ -88,8 +86,12 @@ typedef struct {
 } ap_dhcp_packet_t;
 
 static struct udp_pcb *s_dhcp_pcb = NULL;
-static ap_dhcp_lease_t s_leases[AP_DHCP_MAX_LEASES];
+static ap_dhcp_lease_t s_leases[PICORUBY_CYW43_AP_MAX_LEASES];
+static size_t s_lease_count = 0;
 static ip4_addr_t s_router;
+static ip4_addr_t s_dns;
+static bool s_router_enabled = true;
+static bool s_dns_enabled = false;
 
 static const uint8_t s_magic_cookie[4] = {0x63, 0x82, 0x53, 0x63};
 
@@ -139,7 +141,7 @@ ap_dhcp_lease_vacant(ap_dhcp_lease_t *lease)
 static ap_dhcp_lease_t *
 ap_dhcp_find_lease_by_mac(const uint8_t *mac)
 {
-  for (size_t i = 0; i < AP_DHCP_MAX_LEASES; i++) {
+  for (size_t i = 0; i < s_lease_count; i++) {
     if (ap_dhcp_lease_vacant(&s_leases[i])) {
       continue;
     }
@@ -153,7 +155,7 @@ ap_dhcp_find_lease_by_mac(const uint8_t *mac)
 static ap_dhcp_lease_t *
 ap_dhcp_find_lease_by_ip(ip4_addr_t ip)
 {
-  for (size_t i = 0; i < AP_DHCP_MAX_LEASES; i++) {
+  for (size_t i = 0; i < s_lease_count; i++) {
     if (s_leases[i].addr.addr == ip.addr) {
       return &s_leases[i];
     }
@@ -164,7 +166,7 @@ ap_dhcp_find_lease_by_ip(ip4_addr_t ip)
 static ap_dhcp_lease_t *
 ap_dhcp_find_vacant_lease(void)
 {
-  for (size_t i = 0; i < AP_DHCP_MAX_LEASES; i++) {
+  for (size_t i = 0; i < s_lease_count; i++) {
     if (ap_dhcp_lease_vacant(&s_leases[i])) {
       return &s_leases[i];
     }
@@ -210,7 +212,8 @@ ap_dhcp_fill_options(
   uint32_t lease_sec,
   ip4_addr_t server_id,
   ip4_addr_t router,
-  ip4_addr_t subnet_mask
+  ip4_addr_t subnet_mask,
+  ip4_addr_t dns
 )
 {
   uint8_t *ptr = dest;
@@ -236,10 +239,19 @@ ap_dhcp_fill_options(
   ap_dhcp_set_ip(ptr, subnet_mask);
   ptr += 4;
 
-  *ptr++ = AP_DHCP_OPT_ROUTER;
-  *ptr++ = 4;
-  ap_dhcp_set_ip(ptr, router);
-  ptr += 4;
+  if (s_router_enabled) {
+    *ptr++ = AP_DHCP_OPT_ROUTER;
+    *ptr++ = 4;
+    ap_dhcp_set_ip(ptr, router);
+    ptr += 4;
+  }
+
+  if (s_dns_enabled) {
+    *ptr++ = AP_DHCP_OPT_DNS_SERVER;
+    *ptr++ = 4;
+    ap_dhcp_set_ip(ptr, dns);
+    ptr += 4;
+  }
 
   *ptr++ = AP_DHCP_OPT_END;
 
@@ -274,7 +286,8 @@ ap_dhcp_send_reply(
     lease->lease_sec,
     *netif_ip4_addr(ap_netif),
     s_router,
-    *netif_ip4_netmask(ap_netif)
+    *netif_ip4_netmask(ap_netif),
+    s_dns
   );
 
   payload_len = offsetof(ap_dhcp_packet_t, options) + options_len;
@@ -407,16 +420,17 @@ ap_dhcp_udp_recv(void *arg, struct udp_pcb *pcb, struct pbuf *pbuf, const ip_add
 }
 
 bool
-picoruby_cyw43_ap_dhcp_server_start(void)
+picoruby_cyw43_ap_dhcp_server_start(const picoruby_cyw43_ap_config_t *config)
 {
   struct netif *ap_netif = &cyw43_state.netif[CYW43_ITF_AP];
   const ip4_addr_t *ap_ip;
   const ip4_addr_t *ap_mask;
-  uint32_t network;
+  uint32_t dhcp_start;
 
   cyw43_arch_lwip_begin();
 
-  if ((cyw43_state.itf_state & (1 << CYW43_ITF_AP)) == 0) {
+  if ((cyw43_state.itf_state & (1 << CYW43_ITF_AP)) == 0 ||
+      !picoruby_cyw43_ap_config_valid(config)) {
     cyw43_arch_lwip_end();
     return false;
   }
@@ -433,12 +447,16 @@ picoruby_cyw43_ap_dhcp_server_start(void)
   }
 
   memset(s_leases, 0, sizeof(s_leases));
-  s_router = *ap_ip;
-  network = lwip_ntohl(ap_ip->addr) & lwip_ntohl(ap_mask->addr);
+  s_lease_count = config->lease_count;
+  s_router.addr = lwip_htonl(config->router);
+  s_dns.addr = lwip_htonl(config->dns);
+  s_router_enabled = config->router_enabled;
+  s_dns_enabled = config->dns_enabled;
+  dhcp_start = config->dhcp_start;
 
-  for (size_t i = 0; i < AP_DHCP_MAX_LEASES; i++) {
-    s_leases[i].addr.addr = lwip_htonl(network | (AP_DHCP_FIRST_HOST + (uint32_t)i));
-    s_leases[i].lease_sec = AP_DHCP_LEASE_TIME_SEC;
+  for (size_t i = 0; i < s_lease_count; i++) {
+    s_leases[i].addr.addr = lwip_htonl(dhcp_start + (uint32_t)i);
+    s_leases[i].lease_sec = config->lease_time;
   }
 
   s_dhcp_pcb = udp_new();
@@ -471,6 +489,7 @@ picoruby_cyw43_ap_dhcp_server_stop(void)
     s_dhcp_pcb = NULL;
   }
   memset(s_leases, 0, sizeof(s_leases));
+  s_lease_count = 0;
   cyw43_arch_lwip_end();
 }
 
@@ -483,7 +502,7 @@ picoruby_cyw43_ap_dhcp_server_leases(
   size_t count = 0;
   uint64_t now_ms = ap_dhcp_now_ms();
 
-  for (size_t i = 0; i < AP_DHCP_MAX_LEASES; i++) {
+  for (size_t i = 0; i < s_lease_count; i++) {
     ap_dhcp_lease_t *lease = &s_leases[i];
     if (ap_dhcp_lease_vacant(lease) || !lease->acknowledged) {
       continue;

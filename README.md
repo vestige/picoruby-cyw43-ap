@@ -64,6 +64,25 @@ CYW43::AP.leases.each { |lease| p lease }
 CYW43::AP.disable
 ```
 
+To configure the AP network and DHCP server together, pass a configuration
+Hash as the third argument (or as the fourth argument after `auth`):
+
+```ruby
+CYW43::AP.enable(
+  "PicoRuby-AP",
+  "12345678",
+  {
+    ipv4_address: "10.0.0.1",
+    netmask: "255.255.255.0",
+    dhcp_start: "10.0.0.10",
+    lease_count: 8,
+    lease_time: 3600,
+    router: "10.0.0.1",
+    dns: "1.1.1.1"
+  }
+)
+```
+
 Use your own SSID and password. The password must be 8–63 bytes; the SSID must
 be 1–32 bytes. WPA2/AES PSK is the default authentication mode; a Pico SDK
 authentication value can be passed as the third argument. The DHCP server
@@ -138,7 +157,7 @@ buzzer is added, its PWM cleanup must cover both Ctrl+C and abnormal exit.
 
 ## API
 
-- `CYW43::AP.enable(ssid, password, auth = WPA2_AES_PSK) -> bool`
+- `CYW43::AP.enable(ssid, password, auth = WPA2_AES_PSK, config = nil) -> bool`
 - `CYW43::AP.disable -> bool`
 - `CYW43::AP.active? -> bool`
 - `CYW43::AP.ssid -> String | nil`
@@ -160,6 +179,26 @@ before it appears in `leases`. DHCP RELEASE, expiry, AP shutdown, and AP restart
 remove the corresponding information. Arrays, strings, and Hashes returned by
 these APIs are copies and cannot modify the internal tables.
 
+The optional configuration Hash must be enclosed in `{}` for mruby/c
+compatibility. It accepts `:ipv4_address`, `:netmask`,
+`:dhcp_start`, `:lease_count`, `:lease_time`, `:router`, and `:dns`. Omitted
+values keep the defaults below; when `:ipv4_address` is changed and `:router`
+is omitted, the router defaults to the new AP address.
+
+- AP address: `192.168.4.1`
+- Netmask: `255.255.255.0`
+- DHCP range: four addresses beginning at `192.168.4.2`
+- Lease time: 86400 seconds (24 hours)
+- Router option: the AP address
+- DNS option: omitted
+
+`lease_count` must be between 1 and 16. The netmask must be contiguous, and the
+AP address and every leased address must be usable addresses in the same
+subnet. Network, broadcast, AP, out-of-subnet, overlapping, and overflowing
+ranges are rejected. Invalid configuration returns `false` without starting
+the AP. The DNS option only tells clients which DNS server to use; this gem does
+not implement a DNS server or forwarding.
+
 For migration from PicoRuby PR #489, aliases under `CYW43::AP` are available:
 `enable_ap_mode`, `disable_ap_mode`, `ap_active?`, `ap_ssid`,
 `ap_ipv4_address`, and `ap_ipv4_netmask`. This gem adds no methods to the
@@ -174,9 +213,9 @@ combinations have not been verified on hardware. Detailed test history and
 follow-up socket/Core issues are in [TODO.md](TODO.md) and the linked Issues;
 the HTTP examples are not part of the gem's AP/DHCP implementation.
 
-The gem supports one AP interface and four DHCP leases. It does not provide a
-custom AP network, DNS, NAT, captive portal, or built-in HTTP server. STA
-remains owned by `picoruby-cyw43`.
+The gem supports one AP interface and up to 16 DHCP leases. It does not provide
+DNS service, NAT, captive portal, or a built-in HTTP server. STA remains owned
+by `picoruby-cyw43`.
 
 `CYW43::AP.disable` releases the DHCP UDP PCB and leases before disabling the
 AP. The mruby finalizer and `CYW43.init(force: true)` cleanup path also stop
