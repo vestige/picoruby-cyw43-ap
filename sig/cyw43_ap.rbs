@@ -1,7 +1,18 @@
 class CYW43
   # DHCP-backed access point support supplied by picoruby-cyw43-ap.
   class AP
-    def self.enable: (String ssid, String password, ?Integer auth) -> bool
+    type config = {
+      ?ipv4_address: String,
+      ?netmask: String,
+      ?dhcp_start: String,
+      ?lease_count: Integer,
+      ?lease_time: Integer,
+      ?router: String,
+      ?dns: String
+    }
+
+    def self.enable: (String ssid, String password, ?Integer auth, ?config config) -> bool
+                   | (String ssid, String password, config config) -> bool
     def self.disable: () -> bool
     def self.active?: () -> bool
     def self.ssid: () -> (String | nil)
@@ -11,7 +22,8 @@ class CYW43
     def self.stations: () -> Array[String]
     def self.leases: () -> Array[{ mac_address: String, ipv4_address: String, remaining_seconds: Integer }]
 
-    def self.enable_ap_mode: (String ssid, String password, ?Integer auth) -> bool
+    def self.enable_ap_mode: (String ssid, String password, ?Integer auth, ?config config) -> bool
+                           | (String ssid, String password, config config) -> bool
     def self.disable_ap_mode: () -> bool
     def self.ap_active?: () -> bool
     def self.ap_ssid: () -> (String | nil)

@@ -6,7 +6,7 @@
 
 #include "../../include/picoruby_cyw43_ap.h"
 
-bool picoruby_cyw43_ap_dhcp_server_start(void);
+bool picoruby_cyw43_ap_dhcp_server_start(const picoruby_cyw43_ap_config_t *config);
 void picoruby_cyw43_ap_dhcp_server_stop(void);
 size_t picoruby_cyw43_ap_dhcp_server_leases(
   picoruby_cyw43_ap_lease_t *leases,

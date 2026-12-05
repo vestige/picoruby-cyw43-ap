@@ -62,6 +62,25 @@ CYW43::AP.leases.each { |lease| p lease }
 CYW43::AP.disable
 ```
 
+APネットワークとDHCPサーバーを一体で変更するには、設定Hashを第3引数
+（`auth`を明示する場合は第4引数）へ渡します。
+
+```ruby
+CYW43::AP.enable(
+  "PicoRuby-AP",
+  "12345678",
+  {
+    ipv4_address: "10.0.0.1",
+    netmask: "255.255.255.0",
+    dhcp_start: "10.0.0.10",
+    lease_count: 8,
+    lease_time: 3600,
+    router: "10.0.0.1",
+    dns: "1.1.1.1"
+  }
+)
+```
+
 SSIDとパスワードは実際の用途に合わせて変更してください。SSIDは1〜32バイト、
 パスワードは8〜63バイトです。認証方式のデフォルトはWPA2/AES PSKで、Pico SDKの
 認証値を第3引数へ指定することもできます。DHCPは4つのクライアントアドレス
@@ -133,7 +152,7 @@ Ctrl+Cと異常終了の両方でPWMを停止する必要があります。
 
 ## API
 
-- `CYW43::AP.enable(ssid, password, auth = WPA2_AES_PSK) -> bool`
+- `CYW43::AP.enable(ssid, password, auth = WPA2_AES_PSK, config = nil) -> bool`
 - `CYW43::AP.disable -> bool`
 - `CYW43::AP.active? -> bool`
 - `CYW43::AP.ssid -> String | nil`
@@ -153,6 +172,25 @@ DHCP OFFER中の端末は含めません。そのため、関連付け済みで�
 `stations`には現れ、`leases`には現れません。DHCP RELEASE、期限切れ、AP停止・再起動で
 該当情報は消えます。返される配列・文字列・Hashは内部テーブルのコピーです。
 
+mruby/cとの互換性のため、設定Hashは`{}`で囲んで渡します。
+設定Hashでは`:ipv4_address`、`:netmask`、`:dhcp_start`、`:lease_count`、
+`:lease_time`、`:router`、`:dns`を指定できます。省略した項目は以下の
+デフォルト値を使用します。`:ipv4_address`を変更して`:router`を省略した場合、
+routerには変更後のAPアドレスを使用します。
+
+- APアドレス: `192.168.4.1`
+- ネットマスク: `255.255.255.0`
+- DHCP範囲: `192.168.4.2`から4件
+- lease時間: 86400秒（24時間）
+- router option: APアドレス
+- DNS option: 配布しない
+
+`lease_count`は1〜16です。ネットマスクは連続している必要があり、APアドレスと
+全leaseアドレスは同一subnet内の利用可能なアドレスでなければなりません。
+network address、broadcast address、AP自身、subnet外、重複、末尾を超える範囲は
+拒否します。不正な設定ではAPを開始せず`false`を返します。DNS optionはクライアントへ
+利用先を通知するだけで、このgemはDNSサーバーや転送機能を実装しません。
+
 PicoRuby PR #489からの移行用に、`CYW43::AP`の下で
 `enable_ap_mode`、`disable_ap_mode`、`ap_active?`、`ap_ssid`、
 `ap_ipv4_address`、`ap_ipv4_netmask`も使用できます。このgemは
@@ -166,8 +204,8 @@ Pico 2 W + mruby/c・mruby、Pico W + mruby/cでコンパイルとリンクを
 検証経緯とsocket/Core側の後続課題は[TODO_ja.md](TODO_ja.md)およびリンク先の
 Issueに記録しています。HTTPサンプルは、このgemのAP/DHCP実装には含まれません。
 
-APインターフェースは1つ、DHCP leaseは4件です。カスタムAPネットワーク、DNS、
-NAT、キャプティブポータル、内蔵HTTPサーバーはありません。
+APインターフェースは1つ、DHCP leaseは最大16件です。DNSサービス、NAT、
+キャプティブポータル、内蔵HTTPサーバーはありません。
 STAは引き続き`picoruby-cyw43`が担当します。
 
 `CYW43::AP.disable`はAP停止前にDHCP UDP PCBとleaseを解放します。mrubyの

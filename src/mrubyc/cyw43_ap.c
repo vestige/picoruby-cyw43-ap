@@ -4,6 +4,70 @@
 
 static mrbc_func_t s_original_init;
 
+static mrbc_value
+config_value(mrbc_value *hash, const char *name)
+{
+  mrbc_value key = mrbc_symbol_value(mrbc_str_to_symid(name));
+  return mrbc_hash_get(hash, &key);
+}
+
+static bool
+config_string(mrbc_value *hash, const char *name, uint32_t *destination)
+{
+  mrbc_value value = config_value(hash, name);
+
+  if (value.tt == MRBC_TT_EMPTY || value.tt == MRBC_TT_NIL) {
+    return true;
+  }
+  return value.tt == MRBC_TT_STRING &&
+         picoruby_cyw43_ap_parse_ipv4(mrbc_string_cstr(&value), destination);
+}
+
+static bool
+config_integer(mrbc_value *hash, const char *name, uint32_t *destination)
+{
+  mrbc_value value = config_value(hash, name);
+
+  if (value.tt == MRBC_TT_EMPTY || value.tt == MRBC_TT_NIL) {
+    return true;
+  }
+  if (value.tt != MRBC_TT_INTEGER || value.i <= 0) {
+    return false;
+  }
+  *destination = (uint32_t)value.i;
+  return true;
+}
+
+static bool
+config_from_hash(mrbc_value *hash, picoruby_cyw43_ap_config_t *config)
+{
+  mrbc_value dns;
+  mrbc_value router;
+
+  picoruby_cyw43_ap_config_default(config);
+  if (!config_string(hash, "ipv4_address", &config->ipv4_address) ||
+      !config_string(hash, "netmask", &config->netmask) ||
+      !config_string(hash, "dhcp_start", &config->dhcp_start) ||
+      !config_string(hash, "router", &config->router) ||
+      !config_integer(hash, "lease_count", &config->lease_count) ||
+      !config_integer(hash, "lease_time", &config->lease_time)) {
+    return false;
+  }
+  router = config_value(hash, "router");
+  if (router.tt == MRBC_TT_EMPTY || router.tt == MRBC_TT_NIL) {
+    config->router = config->ipv4_address;
+  }
+  dns = config_value(hash, "dns");
+  if (dns.tt != MRBC_TT_EMPTY && dns.tt != MRBC_TT_NIL) {
+    if (dns.tt != MRBC_TT_STRING ||
+        !picoruby_cyw43_ap_parse_ipv4(mrbc_string_cstr(&dns), &config->dns)) {
+      return false;
+    }
+    config->dns_enabled = true;
+  }
+  return picoruby_cyw43_ap_config_valid(config);
+}
+
 static bool
 require_initialized(mrbc_vm *vm)
 {
@@ -20,20 +84,49 @@ c_cyw43_ap_enable(mrbc_vm *vm, mrbc_value *v, int argc)
   if (!require_initialized(vm)) {
     return;
   }
-  if (argc < 2 || 3 < argc) {
+  if (argc < 2 || 4 < argc) {
     mrbc_raise(vm, MRBC_CLASS(ArgumentError), "wrong number of arguments");
     return;
   }
-  if (GET_TT_ARG(1) != MRBC_TT_STRING || GET_TT_ARG(2) != MRBC_TT_STRING ||
-      (argc == 3 && GET_TT_ARG(3) != MRBC_TT_INTEGER)) {
-    mrbc_raise(vm, MRBC_CLASS(TypeError), "ssid and password must be strings and auth must be an integer");
+  if (GET_TT_ARG(1) != MRBC_TT_STRING || GET_TT_ARG(2) != MRBC_TT_STRING) {
+    mrbc_raise(vm, MRBC_CLASS(TypeError), "ssid and password must be strings");
     return;
   }
 
   const char *ssid = (const char *)GET_STRING_ARG(1);
   const char *password = (const char *)GET_STRING_ARG(2);
-  int auth = argc == 3 ? GET_INT_ARG(3) : picoruby_cyw43_ap_default_auth();
-  SET_BOOL_RETURN(picoruby_cyw43_ap_enable(ssid, password, (uint32_t)auth));
+  int auth = picoruby_cyw43_ap_default_auth();
+  mrbc_value *config_hash = NULL;
+  picoruby_cyw43_ap_config_t config;
+
+  if (argc >= 3) {
+    if (GET_TT_ARG(3) == MRBC_TT_HASH) {
+      config_hash = &GET_ARG(3);
+    } else if (GET_TT_ARG(3) == MRBC_TT_INTEGER) {
+      auth = GET_INT_ARG(3);
+    } else {
+      mrbc_raise(vm, MRBC_CLASS(TypeError), "auth must be an Integer and config must be a Hash");
+      return;
+    }
+  }
+  if (argc == 4) {
+    if (GET_TT_ARG(3) != MRBC_TT_INTEGER || GET_TT_ARG(4) != MRBC_TT_HASH) {
+      mrbc_raise(vm, MRBC_CLASS(TypeError), "auth must be an Integer and config must be a Hash");
+      return;
+    }
+    config_hash = &GET_ARG(4);
+  }
+  if (!config_hash) {
+    SET_BOOL_RETURN(picoruby_cyw43_ap_enable(ssid, password, (uint32_t)auth));
+    return;
+  }
+  if (!config_from_hash(config_hash, &config)) {
+    SET_BOOL_RETURN(false);
+    return;
+  }
+  SET_BOOL_RETURN(picoruby_cyw43_ap_enable_with_config(
+    ssid, password, (uint32_t)auth, &config
+  ));
 }
 
 static void
